@@ -305,11 +305,11 @@ details.adv p{color:var(--muted);font-size:.85rem;margin:2px 0 10px}
         </div>
       </div>
       <div>
-        <label class="lbl" for="n">How many (1 to 20)</label>
+        <label class="lbl" for="n">How many (1 to 500)</label>
         <div class="countrow">
           <div class="stepper">
             <button type="button" id="dec" aria-label="Decrease by 5">&minus;</button>
-            <input id="n" type="number" min="1" max="20" value="10" inputmode="numeric">
+            <input id="n" type="number" min="1" max="500" value="10" inputmode="numeric">
             <button type="button" id="inc" aria-label="Increase by 5">+</button>
           </div>
           <div class="chips" id="chips" aria-label="Quick counts"></div>
@@ -703,8 +703,9 @@ function newsContext(news){
 function lcFirst(s){return /^I(\b|')/.test(s)?s:s.charAt(0).toLowerCase()+s.slice(1)}
 function fill(s,n,sl,show){return s.replace(/\{n\}/g,n).replace(/\{s\}/g,sl).replace(/\{show\}/g,show)}
 
+var refill=null;
 function generate(data,raw){
-  var n=Math.max(1,Math.min(20,parseInt($('n').value,10)||10));$('n').value=n;
+  var n=Math.max(1,Math.min(500,parseInt($('n').value,10)||10));$('n').value=n;
   var mode=document.querySelector('input[name=mode]:checked').value;
   var sel=typeVal(),ht=$('ht').checked;
   var isTag=raw.charAt(0)==='#',lang=langVal();
@@ -726,8 +727,7 @@ function generate(data,raw){
   var apts=data.art?data.art.points.filter(function(pt,i){return confirmed['p'+i]}):[];
   if(apts.length){ALL.forEach(function(sn){(lang==='hi'?AR_HI:AR)[sn].forEach(function(tp){apts.forEach(function(pt){evl[sn].push(tp.replace(/\{p\}/g,function(){return pt.t}))})})})}
   var seen={},out=[],tries=0,used=0;
-  while(out.length<n&&tries<n*80){
-    tries++;
+  function make(){
     var sn=sel==='mix'?ST[rand(4)]:sel;
     var useEv=evl[sn].length&&Math.random()<(apts.length?0.85:0.4);
     var core=pick(useEv?evl[sn]:base[sn]);
@@ -739,9 +739,15 @@ function generate(data,raw){
     if(Math.random()<0.18)body=body.replace(/!$/,'!!');
     var txt=[ij,body,fill(cl,name,slogan,ctx.show)].filter(Boolean).join(' ');
     if(needTag)txt+='\n\n'+tagText;
-    if(txt.length>280||seen[txt])continue;
-    seen[txt]=1;out.push({t:txt,s:sn});if(useEv)used++;
+    if(txt.length>280)return null;
+    return{t:txt,s:sn,ev:!!useEv};
   }
+  while(out.length<n&&tries<n*80){
+    tries++;
+    var o=make();if(!o||seen[o.t])continue;
+    seen[o.t]=1;out.push({t:o.t,s:o.s});if(o.ev)used++;
+  }
+  refill=function(){for(var k=0;k<300;k++){var o=make();if(o&&!seen[o.t]){seen[o.t]=1;return{t:o.t,s:o.s}}}return null};
   results=out;resultsMode=mode;render();
   var msg='Made '+out.length+' '+mode+(lang==='hi'?' in Hinglish':' in a natural fan voice');
   if(data.art){msg+=apts.length?'. Based on the '+apts.length+' article point'+(apts.length>1?'s':'')+' you ticked.':'. Tick at least one article point to base the lines on it. Until then they stay general.'}
@@ -784,10 +790,15 @@ function toggleReply(){
 
 var STL={pos:'Positive',crit:'Critical',neg:'Negative',bal:'Balanced',ask:'Questioning'};
 var IC={copy:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',ext:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>'};
-function render(){
-  var ul=$('list');ul.textContent='';
-  var rid=resultsMode==='comments'?replyId():'';
-  results.forEach(function(r,idx){
+function afterPost(li,r){
+  setTimeout(function(){
+    var i=results.indexOf(r);if(i<0)return;
+    var nw=refill?refill():null,ul=$('list');
+    if(nw){results[i]=nw;ul.replaceChild(buildItem(nw,i,resultsMode==='comments'?replyId():''),li)}
+    else{results.splice(i,1);render()}
+  },700);
+}
+function buildItem(r,idx,rid){
     var t=r.t;
     var li=document.createElement('li'),p=document.createElement('p');p.textContent=t;
     li.style.animationDelay=(Math.min(idx,24)*45)+'ms';
@@ -805,16 +816,21 @@ function render(){
       x.innerHTML=IC.ext+'<span class="bl">Reply on X</span>';
       x.addEventListener('click',function(){
         var ok=copySync(t);
-        flash(x,ok?'Opening X':'Opening X');
+        flash(x,ok?'Opening X':'Opening X');afterPost(li,r);
         status(ok?'X is opening with your reply filled in. If the box is empty, paste it (already copied), then tap Reply.':'X is opening with your reply filled in. If the box is empty, use the Copy button and paste it.');
       });
     }else{
       x.href='https://x.com/intent/tweet?text='+encodeURIComponent(t);
       x.innerHTML=IC.ext+'<span class="bl">Post on X</span>';
+      x.addEventListener('click',function(){afterPost(li,r)});
     }
     acts.appendChild(b);acts.appendChild(x);foot.appendChild(cnt);foot.appendChild(acts);
-    li.appendChild(p);li.appendChild(foot);ul.appendChild(li);
-  });
+    li.appendChild(p);li.appendChild(foot);return li;
+}
+function render(){
+  var ul=$('list');ul.textContent='';
+  var rid=resultsMode==='comments'?replyId():'';
+  results.forEach(function(r,idx){ul.appendChild(buildItem(r,idx,rid))});
   var has=results.length>0;
   $('bar').hidden=!has;$('empty').hidden=has;
   if(has){
@@ -1007,12 +1023,12 @@ function run(force){
 
 var chipEls=[];
 function syncChips(){var v=parseInt($('n').value,10);chipEls.forEach(function(c){c.el.className=c.v===v?'chip on':'chip'})}
-[5,10,15,20].forEach(function(v){
+[5,10,25,50,100].forEach(function(v){
   var b=document.createElement('button');b.type='button';b.className='chip';b.textContent=v;
   b.addEventListener('click',function(){$('n').value=v;syncChips()});$('chips').appendChild(b);chipEls.push({v:v,el:b});
 });
 $('dec').addEventListener('click',function(){var v=parseInt($('n').value,10)||10;$('n').value=Math.max(1,v-5);syncChips()});
-$('inc').addEventListener('click',function(){var v=parseInt($('n').value,10)||10;$('n').value=Math.min(20,v+5);syncChips()});
+$('inc').addEventListener('click',function(){var v=parseInt($('n').value,10)||10;$('n').value=Math.min(500,v+5);syncChips()});
 $('n').addEventListener('input',syncChips);
 syncChips();
 try{var sp=localStorage.getItem('trendx_relay');if(sp)$('proxy').value=sp}catch(e){}
@@ -1139,7 +1155,7 @@ var TOUR=[
  {t:function(){return $('lm').parentNode},m:"Choose Posts or Comments. For comments, paste the link of the post you want to reply to."},
  {t:function(){return $('lt').parentNode},m:"Pick the type: positive, critical, negative, balanced, questioning, or mixed."},
  {t:function(){return $('ll').parentNode},m:"English or Hinglish. Hinglish sounds more like real fans on X."},
- {t:function(){return $('n').parentNode.parentNode},m:"How many lines do you want? Anything from 1 to 20. The quick buttons help."},
+ {t:function(){return $('n').parentNode.parentNode},m:"How many lines do you want? Anything from 1 to 500. The quick buttons help."},
  {t:function(){return $('go')},m:"Now tap this button. I'll check the latest news first, then write your lines."},
  {t:function(){return $('output')},m:"Your lines show up here. Tick only the news facts you have checked and know are true. Then use Copy or Post on X. For replies, the comment is copied and the post opens."},
  {m:"That's it! Tap me any time you need help. Mrrp.",h:1,end:1}
